@@ -1144,6 +1144,28 @@ void WPEBrowser::increaseWebProcessPrio()
     if (webprocessPID)
     {
         struct sched_param param;
+#ifdef SCHED_RR_RESTRICTED_CPU
+        cpu_set_t cpuSetMask;
+
+        int ret = sched_getaffinity(webprocessPID, sizeof(cpuSetMask), &cpuSetMask);
+        if (ret != 0)
+        {
+            RDKLOG_ERROR("Failed to get CPU affinity, errno=%d (%s)", errno, strerror(errno));
+        }
+        else 
+        {
+            CPU_CLR(SCHED_RR_RESTRICTED_CPU, &cpuSetMask);
+            ret = sched_setaffinity(webprocessPID, sizeof(cpuSetMask), &cpuSetMask);  
+            if (ret != 0)
+            {
+                RDKLOG_ERROR("Failed to set CPU affinity, errno=%d (%s)", errno, strerror(errno));
+            }
+            else
+            {
+                RDKLOG_TRACE("Restricted priority process from CPU%d", SCHED_RR_RESTRICTED_CPU);
+            }
+        }
+#endif
         param.sched_priority = 1;
         int r = sched_setscheduler(webprocessPID, SCHED_RR | SCHED_RESET_ON_FORK, &param);
         if (r != 0)
@@ -1182,6 +1204,10 @@ void WPEBrowser::restoreWebProcessPrio()
     if (webprocessPID)
     {
         struct sched_param param;
+#ifdef SCHED_RR_RESTRICTED_CPU
+        cpu_set_t cpuSetMask;
+#endif
+
         param.sched_priority = 0;  // must be zero
         int r = sched_setscheduler(webprocessPID, SCHED_OTHER, &param);
         if (r != 0)
@@ -1192,6 +1218,23 @@ void WPEBrowser::restoreWebProcessPrio()
         {
             RDKLOG_TRACE("Restored prio");
         }
+
+#ifdef SCHED_RR_RESTRICTED_CPU
+        int ret = sched_getaffinity(webprocessPID, sizeof(cpuSetMask), &cpuSetMask);
+        if (ret == 0)
+        {
+            CPU_SET(SCHED_RR_RESTRICTED_CPU, &cpuSetMask);
+            ret = sched_setaffinity(webprocessPID, sizeof(cpuSetMask), &cpuSetMask);  
+            if (ret != 0)
+            {
+                RDKLOG_ERROR("Failed to restore CPU affinity, errno=%d (%s)", errno, strerror(errno));
+            }
+            else
+            {
+                RDKLOG_TRACE("Removed prio process restriction from CPU%d", SCHED_RR_RESTRICTED_CPU);
+            }
+        }
+#endif
     }
 
     if (m_restorePrioTag)
